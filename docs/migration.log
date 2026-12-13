@@ -1,0 +1,19 @@
+database_url=sqlite+pysqlite:///E:/Temp/sai-mig-0zw7327c/migration.db
+## alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_lead_projection, lead projection
+INFO  [alembic.runtime.migration] Running upgrade 0001_lead_projection -> 0002_dedup_core, dedup core tables
+upgrade_exit=0
+## alembic current
+0002_dedup_core (head)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+current_exit=0
+## alembic heads
+0002_dedup_core (head)
+heads_exit=0
+## schema check
+tables=10
+alembic_version,sai_audit_log,sai_dedup_candidate,sai_dedup_exclusion,sai_dedup_review_task,sai_dedup_run,sai_dedup_task,sai_lead,sai_lead_relation,sai_merge_request
+business_tables=9

@@ -1,0 +1,10 @@
+rule=credential_prefix hits=0
+rule=bearer_header hits=0
+rule=loopback_host hits=0
+rule=reserved_word hits=0
+rule=todo_marker hits=0
+rule=triple_x hits=0
+rule=long_sha hits=0
+rule=bare_ipv4 hits=0
+files_scanned=50
+RESULT=CLEAN

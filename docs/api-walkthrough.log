@@ -1,0 +1,55 @@
+database_url=sqlite+pysqlite:///E:/Temp/sai-dedup-demo-me1dzgyh/demo.db
+
+STEP 01 create lead, dedup.status expected no_duplicates
+  HTTP=201 lead_id=4b19616b-d0b6-4742-83db-33ff9a46b142
+  dedup={"status": "no_duplicates", "candidates": 0}
+
+STEP 02 seed one fictional lead per recall tier
+  seeded exact/same_name/same_phone/affiliated/ai_upgrade/fuzzy + one unrelated lead
+
+STEP 03 POST /api/sai/leads/{lead_id}/dedup, AI pass must be queued
+  HTTP=200 status=queued task_id=7ee3a79b-4d73-4e5f-b5af-a188a9421df3
+  counts={"candidates": 6, "ai_needed": 2}
+  task={"status": "done", "attempts": 1}
+
+STEP 04 GET duplicates, tier order exact, same_entity, affiliated, uncertain
+  total=6 counts={"exact": 1, "same_entity": 3, "affiliated": 1, "uncertain": 1}
+  - exact | 星澜智造科技（昆山）有限公司 | ai=not_required/
+      ai_relation=None conf=None
+  - same_entity | 星澜智造科技昆山园区有限公司 | ai=judged/
+      ai_relation=same_entity conf=0.94
+  - same_entity | 星澜智造科技昆山有限公司 | ai=not_required/
+      ai_relation=None conf=None
+  - same_entity | 星澜智造设备（昆山）有限公司 | ai=not_required/
+      ai_relation=None conf=None
+  - affiliated | 星澜控股（苏州）有限公司 | ai=not_required/
+      ai_relation=None conf=None
+  - uncertain | 星澜智造机械（昆山）有限公司 | ai=judged/
+      ai_relation=uncertain conf=0.55
+  exact rule_hits=["credit_code", "company_name", "address", "contact_email", "parent_group", "website_domain"]
+  ai_upgrade rule=uncertain -> tier=same_entity ai=same_entity
+
+STEP 05 resolve merge (L1) submits a CRM merge request
+  {"status": "resolved", "level": "L1", "crm": "crm-mrg-325194b810c1"}
+
+STEP 06 resolve link creates an affiliated relation
+  {"status": "resolved", "action": "link"}
+
+STEP 07 resolve not_duplicate writes the exclusion pair
+  {"status": "resolved", "action": "not_duplicate"}
+
+STEP 08 resolve later defers the pair for seven days
+  {"status": "deferred", "until": "2026-12-20T02:21:00.926974Z"}
+
+STEP 09 remaining list and audit trail
+  remaining total=2 tiers=["exact", "same_entity"]
+  audit actions=["resolve.later", "resolve.not_duplicate", "resolve.link", "resolve.merge", "dedup.scan", "dedup.scan"]
+
+STEP 10 L2 gate: merge against a signed customer needs supervisor approval
+  merge -> {"status": "pending_review", "level": "L2", "task": "273e18d8-201b-4e62-b7a2-a4c40461e502"}
+
+STEP 11 supervisor approves, CRM merge request is submitted
+  {"status": "approved", "candidate": "resolved", "crm": "crm-mrg-803d700ba9c3"}
+  prospect duplicates after approval=0
+
+RESULT=SMOKE_OK
