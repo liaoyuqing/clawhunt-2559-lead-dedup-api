@@ -1,15 +1,32 @@
-"""Shared fixtures: isolated in-memory schema, app, client and seed data."""
+"""Shared fixtures: isolated schema, app, client and seed data.
+
+Database selection:
+
+* ``SAI_DATABASE_URL`` unset (or a non-PostgreSQL URL): every test gets its own
+  in-memory SQLite database, exactly as before.
+* ``SAI_DATABASE_URL`` set to a ``postgresql+psycopg://`` URL: every test runs
+  against that PostgreSQL database.  The schema is dropped and rebuilt from the
+  SQLAlchemy metadata before each test and dropped again afterwards, so tests
+  stay isolated on the shared database.  The migration tests drive Alembic
+  upgrade/downgrade against the same URL (see ``tests/test_migration.py``).
+"""
 from __future__ import annotations
+
+import os
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.config import Settings
 from app.main import create_app
 from app.models import Base
+
+TEST_DATABASE_URL = os.environ.get("SAI_DATABASE_URL", "").strip()
+USING_POSTGRES = TEST_DATABASE_URL.lower().startswith(("postgresql", "postgres"))
 
 SALES_HEADERS = {"X-Actor-Id": "sales-rep-014", "X-Actor-Role": "sales_rep"}
 SUPERVISOR_HEADERS = {"X-Actor-Id": "duty-supervisor-02", "X-Actor-Role": "supervisor"}
@@ -54,10 +71,52 @@ def lead_payload(**overrides) -> dict:
     return payload
 
 
+_SERVER_VERSION: str | None = None
+
+
+def _testing_database_url() -> str:
+    if USING_POSTGRES:
+        return TEST_DATABASE_URL
+    return "sqlite+pysqlite:///:memory:"
+
+
+def _drop_everything(engine) -> None:
+    """Remove the business schema and Alembic's bookkeeping table."""
+    Base.metadata.drop_all(engine, checkfirst=True)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _database_session_banner():
+    """Connect once when PostgreSQL is selected and record its version."""
+    global _SERVER_VERSION
+    if USING_POSTGRES:
+        probe = create_engine(TEST_DATABASE_URL, future=True, pool_pre_ping=True)
+        try:
+            with probe.connect() as connection:
+                _SERVER_VERSION = connection.execute(text("select version()")).scalar_one()
+        finally:
+            probe.dispose()
+    yield
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
+    """Make the database backend and server version visible in the test log."""
+    if not USING_POSTGRES:
+        return
+    terminalreporter.write_sep("-", "SAI test database")
+    terminalreporter.write_line(
+        "backend=postgresql driver=" + make_url(TEST_DATABASE_URL).drivername
+    )
+    terminalreporter.write_line("select version(): " + str(_SERVER_VERSION))
+    terminalreporter.write_line("isolation=drop + create schema per test")
+
+
 @pytest.fixture()
 def settings() -> Settings:
     return Settings(
-        database_url="sqlite+pysqlite:///:memory:",
+        database_url=_testing_database_url(),
         org_id="org-test-space",
         site_id="site-test-a",
         defer_days=7,
@@ -67,6 +126,18 @@ def settings() -> Settings:
 
 @pytest.fixture()
 def engine():
+    if USING_POSTGRES:
+        eng = create_engine(TEST_DATABASE_URL, future=True, pool_pre_ping=True)
+        _drop_everything(eng)
+        Base.metadata.create_all(eng)
+        try:
+            yield eng
+        finally:
+            try:
+                _drop_everything(eng)
+            finally:
+                eng.dispose()
+        return
     eng = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},

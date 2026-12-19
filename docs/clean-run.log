@@ -1,4 +1,4 @@
-﻿clean_dir=E:\Temp\clawhunt-2559-clean-f378cc71
+clean_dir=<system-temp>/clawhunt-2559-clean-f378cc71
 ## interpreter
 Python 3.11.9
 pip_install_exit=0

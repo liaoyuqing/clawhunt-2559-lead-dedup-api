@@ -1,0 +1,116 @@
+# PostgreSQL 16 migration evidence (rework 1)
+run_at=2026-12-19T15:30:56+08:00
+database=a0_2559_r1
+client_driver=psycopg 3.2.3 (python 3.11.9)
+reset_before_run=dropped public tables: alembic_version, sai_audit_log, sai_dedup_candidate, sai_dedup_exclusion, sai_dedup_review_task, sai_dedup_run, sai_dedup_task, sai_lead, sai_lead_relation, sai_merge_request
+
+## server version
+$ SELECT version()
+PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
+rows=1
+
+## state before upgrade
+$ SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename
+(0 rows)
+rows=0
+
+## alembic upgrade head
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_lead_projection, lead projection
+INFO  [alembic.runtime.migration] Running upgrade 0001_lead_projection -> 0002_dedup_core, dedup core tables
+exit=0
+
+## alembic current
+$ python -m alembic current
+0002_dedup_core (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+exit=0
+
+## alembic heads
+$ python -m alembic heads
+0002_dedup_core (head)
+exit=0
+
+## schema check after upgrade head
+$ SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename
+alembic_version
+sai_audit_log
+sai_dedup_candidate
+sai_dedup_exclusion
+sai_dedup_review_task
+sai_dedup_run
+sai_dedup_task
+sai_lead
+sai_lead_relation
+sai_merge_request
+rows=10
+$ SELECT count(*) AS business_tables FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'sai_%'
+9
+rows=1
+$ SELECT conname, contype, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='sai_dedup_exclusion'::regclass ORDER BY conname
+sai_dedup_exclusion_pkey | p | PRIMARY KEY (id)
+uq_sai_dedup_exclusion_pair | u | UNIQUE (lead_id_a, lead_id_b)
+rows=2
+$ SELECT conname, contype, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='sai_dedup_candidate'::regclass ORDER BY conname
+sai_dedup_candidate_pkey | p | PRIMARY KEY (id)
+uq_sai_dedup_candidate_pair | u | UNIQUE (lead_id, candidate_lead_id)
+rows=2
+$ SELECT indexname, indexdef FROM pg_indexes WHERE tablename='sai_lead' AND indexname='ix_sai_lead_normalized_name'
+ix_sai_lead_normalized_name | CREATE INDEX ix_sai_lead_normalized_name ON public.sai_lead USING btree (normalized_name)
+rows=1
+
+## alembic downgrade base
+$ python -m alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0002_dedup_core -> 0001_lead_projection, dedup core tables
+INFO  [alembic.runtime.migration] Running downgrade 0001_lead_projection -> , lead projection
+exit=0
+
+## schema check after downgrade base
+$ SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename
+alembic_version
+rows=1
+$ SELECT count(*) AS business_tables FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'sai_%'
+0
+rows=1
+$ SELECT to_regclass('public.sai_dedup_exclusion') AS sai_dedup_exclusion
+NULL
+rows=1
+
+## alembic upgrade head (again after downgrade)
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_lead_projection, lead projection
+INFO  [alembic.runtime.migration] Running upgrade 0001_lead_projection -> 0002_dedup_core, dedup core tables
+exit=0
+
+## alembic current (after repeat upgrade)
+$ python -m alembic current
+0002_dedup_core (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+exit=0
+
+## schema check after repeat upgrade
+$ SELECT count(*) AS business_tables FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'sai_%'
+9
+rows=1
+$ SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename
+alembic_version
+sai_audit_log
+sai_dedup_candidate
+sai_dedup_exclusion
+sai_dedup_review_task
+sai_dedup_run
+sai_dedup_task
+sai_lead
+sai_lead_relation
+sai_merge_request
+rows=10
+
+RESULT=PG16_MIGRATION_OK

@@ -1,4 +1,4 @@
-database_url=sqlite+pysqlite:///E:/Temp/sai-dedup-demo-me1dzgyh/demo.db
+database_url=sqlite+pysqlite:///<system-temp>/sai-dedup-demo-me1dzgyh/demo.db
 
 STEP 01 create lead, dedup.status expected no_duplicates
   HTTP=201 lead_id=4b19616b-d0b6-4742-83db-33ff9a46b142

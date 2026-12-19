@@ -23,7 +23,7 @@
 ## 2. 技术栈与目录
 
 - Python 3.11+，FastAPI 0.115，SQLAlchemy 2.0，Alembic 1.14，pydantic v2，pytest 8。
-- 开发与测试默认 SQLite；生产按平台约定接 PostgreSQL 16，驱动为 psycopg 3。
+- 开发与测试默认内存 SQLite；设置 `SAI_DATABASE_URL` 为 PostgreSQL 连接串后，同一套 66 条用例改跑在 PostgreSQL 16 上（驱动 psycopg 3）。
 
 ```
 app/
@@ -61,6 +61,22 @@ python -m venv .venv
 | `SAI_DEDUP_FUZZY_THRESHOLD` | `0.72` | 名称相似度进入 uncertain 的阈值 |
 | `SAI_DEDUP_DEFER_DAYS` | `7` | `later` 动作的暂缓天数 |
 | `SAI_DEDUP_LEVEL2_ROLES` | `supervisor` | 可审批 L2 的角色，逗号分隔 |
+
+### 3.1 在 PostgreSQL 16 上跑迁移与全部测试（第 1 次返修）
+
+```bash
+export SAI_DATABASE_URL='postgresql+psycopg://postgres@<pg16-host>:15433/a0_2559_r1'
+.venv/Scripts/python -m alembic upgrade head
+.venv/Scripts/python -m alembic current          # 0002_dedup_core (head)
+.venv/Scripts/python -m alembic downgrade base   # 验证可回退
+.venv/Scripts/python -m alembic upgrade head
+.venv/Scripts/python -m pytest -q
+```
+
+- 未设置 `SAI_DATABASE_URL` 时，每条用例仍使用独立的内存 SQLite，行为与返修前一致。
+- 设置 PostgreSQL URL 后，`tests/conftest.py` 的 `engine` fixture 对每条用例执行 `drop_all` + `create_all` 并清理 `alembic_version`，共享同一个库时用例仍互相隔离；pytest 结束摘要打印后端驱动与 `select version()` 的结果。
+- `tests/test_migration.py` 的 3 条迁移用例由 Alembic 子进程直接驱动该 PostgreSQL 库：先清空到 base，再 `upgrade head` 校验 9 张业务表以及 `sai_dedup_exclusion`、`sai_dedup_candidate` 的唯一约束；`downgrade base` 后校验表已删除；`heads` 校验单头。
+- 实测（PostgreSQL 16.16）：`alembic upgrade head` 退出码 0，`current` 为 `0002_dedup_core (head)`；`downgrade base` 后仅剩 `alembic_version`，业务表 0 张；再 `upgrade head` 恢复 9 张业务表。全量 pytest 见 `docs/pg16-test-run.log`，迁移输出见 `docs/migration.log` 与 `docs/pg16-migrate.log`。
 
 ## 4. 接口
 
@@ -153,12 +169,20 @@ AI 结果只提升 tier 或保持，不会把规则确证的 exact 降级。
 ## 9. 测试与证据
 
 ```bash
+# 默认：内存 SQLite，66 条
 .venv/Scripts/python -m pytest -q
+
+# PostgreSQL 16：先迁移（含 downgrade 校验），再跑同一套 66 条
+export SAI_DATABASE_URL='postgresql+psycopg://postgres@<pg16-host>:15433/a0_2559_r1'
+.venv/Scripts/python scripts/migration_evidence.py
+.venv/Scripts/python -m pytest -q
+
 .venv/Scripts/python scripts/export_openapi.py
 .venv/Scripts/python scripts/smoke_demo.py --log docs/api-walkthrough.log
-.venv/Scripts/python scripts/migration_evidence.py
 .venv/Scripts/python scripts/hygiene_scan.py
 ```
+
+`scripts/migration_evidence.py` 在设置 `SAI_DATABASE_URL` 时对 PostgreSQL 执行 upgrade / current / heads / 表与唯一约束检查 / downgrade / 再 upgrade，并写 `docs/migration.log`；未设置时回退到一次性 SQLite 文件。
 
 干净副本复现：把仓库复制到新目录（不带 `.venv` 与缓存），执行 `python -m venv .venv`、
 `pip install -r requirements.txt`、`python -m pytest -q`，结果见 `docs/clean-run.log`。
@@ -167,18 +191,23 @@ AI 结果只提升 tier 或保持，不会把规则确证的 exact 降级。
 
 | 文件 | 内容 |
 | --- | --- |
-| `docs/test-run.log` | 全量 pytest 输出与通过数 |
+| `docs/test-run.log` | 默认内存 SQLite 路径的全量 pytest 输出与通过数（返修后回归） |
+| `docs/pg16-test-run.log` | 设置 `SAI_DATABASE_URL` 后 PostgreSQL 16.16 上的全量 pytest 原始输出，含 `select version()`、后端驱动与通过数 |
+| `docs/migration.log` | `scripts/migration_evidence.py` 在 PostgreSQL 16.16 上生成的迁移证据：upgrade head、current、heads、表与唯一约束、downgrade base、再 upgrade |
+| `docs/pg16-migrate.log` | PostgreSQL 16.16 上 `alembic upgrade head` / `downgrade base` 与系统目录（表、唯一约束、索引）查询的原始输出 |
 | `docs/openapi.json` | 服务实际导出的 OpenAPI 文档 |
 | `docs/api-walkthrough.log` | 11 步端到端走查，含真实请求/响应值 |
-| `docs/migration.log` | `alembic upgrade head` 的真实输出 |
 | `docs/hygiene-scan.log` | 禁用词、密钥前缀、裸 IP、预留标记扫描结果 |
 | `docs/evidence/ac-matrix.csv` | 需求条目 × 产物 × 证据对照 |
 | `docs/clean-run.log` | 独立副本重建虚拟环境后的依赖安装、66 条测试与卫生扫描结果 |
 
 ## 10. 已知边界
 
-- 测试与默认配置跑 SQLite；PostgreSQL 16 下几何/向量列本单未使用，接入平台时按 `SAI_DATABASE_URL` 切换并重跑迁移即可。
+- 默认配置与未设置 `SAI_DATABASE_URL` 的测试仍跑内存 SQLite；设置 `SAI_DATABASE_URL` 后，迁移与全部 66 条用例已在 PostgreSQL 16.16 上实跑通过（见 `docs/pg16-test-run.log`、`docs/pg16-migrate.log`）。pgvector 与 Redis 本单未使用；真实并发与压力测试未做。
 - AI 判定当前是确定性桩，阈值与档位映射写在 `app/services/ai_judge.py`，接真实网关时只替换该文件。
 - 召回预筛前缀固定 4 字，超长名称的前缀噪声用相似度阈值兜底；如线索量级上升，可把前缀检索换成 pg_trgm 索引。
 - LLM 判定的最终一致性与重试由队列负责，单次 HTTP 请求内不阻塞等待 AI。
 
+## 11. 返修记录（第 1 次）
+
+- [major] 统一技术约定 PostgreSQL 16（接口测试）：原 `tests/conftest.py` 固定内存 SQLite，迁移用例与 `docs/migration.log` 也只在 SQLite 上跑过。现测试可通过 `SAI_DATABASE_URL` 连接 PostgreSQL 16；未设置时行为不变。`tests/test_migration.py` 的 upgrade / downgrade 在 PostgreSQL 上真实执行，`scripts/migration_evidence.py` 同步支持 PostgreSQL 并增加 downgrade 校验。实测 PostgreSQL 16.16：迁移 upgrade/downgrade 均退出码 0，全量 66 条 pytest 通过；默认 SQLite 路径 66 条同样通过。证据：`docs/pg16-migrate.log`、`docs/pg16-test-run.log`、`docs/migration.log`、`docs/test-run.log`。接口、业务逻辑与表结构未改动。

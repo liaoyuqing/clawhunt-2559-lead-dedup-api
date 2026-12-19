@@ -1,19 +1,47 @@
-database_url=sqlite+pysqlite:///E:/Temp/sai-mig-0zw7327c/migration.db
+backend=postgresql
+database=a0_2559_r1
+select version(): PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
 ## alembic upgrade head
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 0001_lead_projection, lead projection
 INFO  [alembic.runtime.migration] Running upgrade 0001_lead_projection -> 0002_dedup_core, dedup core tables
 upgrade_exit=0
 ## alembic current
 0002_dedup_core (head)
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
 current_exit=0
 ## alembic heads
 0002_dedup_core (head)
 heads_exit=0
-## schema check
+## schema check (after upgrade head)
 tables=10
 alembic_version,sai_audit_log,sai_dedup_candidate,sai_dedup_exclusion,sai_dedup_review_task,sai_dedup_run,sai_dedup_task,sai_lead,sai_lead_relation,sai_merge_request
 business_tables=9
+unique_constraint=sai_dedup_exclusion:uq_sai_dedup_exclusion_pair(lead_id_a,lead_id_b)
+unique_constraint=sai_dedup_candidate:uq_sai_dedup_candidate_pair(lead_id,candidate_lead_id)
+index=sai_lead:ix_sai_lead_normalized_name(normalized_name)
+## alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0002_dedup_core -> 0001_lead_projection, dedup core tables
+INFO  [alembic.runtime.migration] Running downgrade 0001_lead_projection -> , lead projection
+downgrade_exit=0
+## schema check (after downgrade base)
+tables=1
+alembic_version
+business_tables=0
+unique_constraint=sai_dedup_exclusion:uq_sai_dedup_exclusion_pair:absent
+unique_constraint=sai_dedup_candidate:uq_sai_dedup_candidate_pair:absent
+## alembic upgrade head (repeat after downgrade)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_lead_projection, lead projection
+INFO  [alembic.runtime.migration] Running upgrade 0001_lead_projection -> 0002_dedup_core, dedup core tables
+repeat_upgrade_exit=0
+## alembic current (after repeat upgrade)
+0002_dedup_core (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+final_current_exit=0

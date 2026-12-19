@@ -1,4 +1,10 @@
-"""Alembic migrations build the schema from an empty database."""
+"""Alembic migrations build the schema from an empty database.
+
+By default each test gets a throw-away SQLite file.  When ``SAI_DATABASE_URL``
+points at PostgreSQL, the same upgrade/downgrade tests run against that
+database; every test first resets it to an empty schema (``Base.metadata.drop_all``
+plus dropping ``alembic_version``) so a reused database starts clean.
+"""
 from __future__ import annotations
 
 import os
@@ -6,8 +12,10 @@ import pathlib
 import subprocess
 import sys
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy import inspect as sa_inspect
+
+from app.models import Base
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXPECTED_TABLES = {
@@ -23,8 +31,15 @@ EXPECTED_TABLES = {
 }
 
 
+def _database_url(tmp_path) -> str:
+    override = os.environ.get("SAI_DATABASE_URL", "").strip()
+    if override.lower().startswith(("postgresql", "postgres")):
+        return override
+    return "sqlite+pysqlite:///" + (tmp_path / "migration.db").as_posix()
+
+
 def _alembic(tmp_path, *args):
-    url = "sqlite+pysqlite:///" + (tmp_path / "migration.db").as_posix()
+    url = _database_url(tmp_path)
     env = {**os.environ, "SAI_DATABASE_URL": url, "PYTHONPATH": str(REPO_ROOT)}
     result = subprocess.run(
         [sys.executable, "-m", "alembic", *args],
@@ -37,7 +52,24 @@ def _alembic(tmp_path, *args):
     return result, url
 
 
+def _reset_to_base(tmp_path) -> None:
+    """Start from an empty schema even when PostgreSQL is reused across runs.
+
+    Alembic alone cannot recover an orphaned schema whose ``alembic_version``
+    row is missing, so the known tables are removed first and Alembic then runs
+    from a genuinely empty database.
+    """
+    engine = create_engine(_database_url(tmp_path))
+    try:
+        Base.metadata.drop_all(engine, checkfirst=True)
+        with engine.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    finally:
+        engine.dispose()
+
+
 def test_upgrade_head_creates_the_schema(tmp_path) -> None:
+    _reset_to_base(tmp_path)
     result, url = _alembic(tmp_path, "upgrade", "head")
     assert result.returncode == 0, result.stderr
     engine = create_engine(url)
@@ -69,8 +101,14 @@ def test_upgrade_head_creates_the_schema(tmp_path) -> None:
 
 
 def test_downgrade_to_base_drops_dedup_tables(tmp_path) -> None:
+    _reset_to_base(tmp_path)
     result, url = _alembic(tmp_path, "upgrade", "head")
     assert result.returncode == 0, result.stderr
+    engine = create_engine(url)
+    try:
+        assert "sai_lead" in set(sa_inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
     result, _ = _alembic(tmp_path, "downgrade", "base")
     assert result.returncode == 0, result.stderr
     engine = create_engine(url)

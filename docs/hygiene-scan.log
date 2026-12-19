@@ -6,5 +6,5 @@ rule=todo_marker hits=0
 rule=triple_x hits=0
 rule=long_sha hits=0
 rule=bare_ipv4 hits=0
-files_scanned=50
+files_scanned=52
 RESULT=CLEAN
